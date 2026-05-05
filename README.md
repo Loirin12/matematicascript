@@ -1,4 +1,4 @@
--- LocalScript em StarterGui.MathGUI
+-- LocalScript em StarterGui.MathGUI (VERSÃO CORRIGIDA)
 
 local Players = game:GetService("Players")
 local player = Players.LocalPlayer
@@ -12,6 +12,7 @@ local autoAnswerActive = false
 local antiAfkActive = false
 local currentQuestion = nil
 local currentOptions = {}
+local botoesResposta = {} -- Armazenar os botões
 
 -- ============ CRIAR INTERFACE ============
 
@@ -28,6 +29,8 @@ mainFrame.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
 mainFrame.BackgroundTransparency = 0.05
 mainFrame.BorderSizePixel = 0
 mainFrame.Parent = screenGui
+mainFrame.Active = true
+mainFrame.Draggable = true
 
 -- Título
 local title = Instance.new("TextLabel")
@@ -45,7 +48,7 @@ local subTitle = Instance.new("TextLabel")
 subTitle.Size = UDim2.new(1, 0, 0, 25)
 subTitle.Position = UDim2.new(0, 0, 0, 55)
 subTitle.BackgroundTransparency = 1
-subTitle.Text = "Complete Math System"
+subTitle.Text = "Auto Solve System"
 subTitle.TextColor3 = Color3.fromRGB(150, 150, 150)
 subTitle.TextSize = 12
 subTitle.Font = Enum.Font.Gotham
@@ -165,44 +168,66 @@ typeLabel.TextSize = 11
 typeLabel.Font = Enum.Font.Gotham
 typeLabel.Parent = mainFrame
 
--- Frame das respostas
+-- Label de status do Auto Answer
+local autoAnswerDebug = Instance.new("TextLabel")
+autoAnswerDebug.Size = UDim2.new(0.85, 0, 0, 20)
+autoAnswerDebug.Position = UDim2.new(0.075, 0, 0, 360)
+autoAnswerDebug.BackgroundTransparency = 1
+autoAnswerDebug.Text = "⚙️ Auto Answer: Aguardando"
+autoAnswerDebug.TextColor3 = Color3.fromRGB(200, 200, 200)
+autoAnswerDebug.TextSize = 11
+autoAnswerDebug.Font = Enum.Font.Gotham
+autoAnswerDebug.Parent = mainFrame
+
+-- Frame das respostas (botões 1, 2, 3, 4)
 local respostaFrame = Instance.new("Frame")
 respostaFrame.Size = UDim2.new(0.9, 0, 0, 120)
-respostaFrame.Position = UDim2.new(0.05, 0, 0, 370)
+respostaFrame.Position = UDim2.new(0.05, 0, 0, 390)
 respostaFrame.BackgroundTransparency = 1
 respostaFrame.Parent = mainFrame
 
--- Criar 4 botões de resposta
+-- Criar 4 botões de resposta (1, 2, 3, 4)
 local botoes = {}
 local cores = {
-    Color3.fromRGB(255, 80, 80),
-    Color3.fromRGB(80, 255, 80),
-    Color3.fromRGB(80, 80, 255),
-    Color3.fromRGB(255, 200, 80)
+    Color3.fromRGB(255, 80, 80),   -- Botão 1
+    Color3.fromRGB(80, 255, 80),   -- Botão 2
+    Color3.fromRGB(80, 80, 255),   -- Botão 3
+    Color3.fromRGB(255, 200, 80)    -- Botão 4
+}
+
+-- Posições dos botões (2x2 grid)
+local posicoes = {
+    {0.05, 0},     -- Botão 1: canto superior esquerdo
+    {0.525, 0},    -- Botão 2: canto superior direito
+    {0.05, 0.55},  -- Botão 3: canto inferior esquerdo
+    {0.525, 0.55}  -- Botão 4: canto inferior direito
 }
 
 for i = 1, 4 do
     local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(0.45, 0, 0, 50)
-    btn.Position = UDim2.new(i == 1 or i == 3 and 0.05 or 0.5, 0, i <= 2 and 0 or 0.55, 0)
+    btn.Size = UDim2.new(0.425, 0, 0, 50)
+    btn.Position = UDim2.new(posicoes[i][1], 0, posicoes[i][2], 0)
     btn.BackgroundColor3 = cores[i]
-    btn.Text = "?"
+    btn.Text = tostring(i)  -- Mostra 1, 2, 3, 4
     btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    btn.TextSize = 18
+    btn.TextSize = 24
     btn.Font = Enum.Font.GothamBold
     btn.Parent = respostaFrame
     botoes[i] = btn
     
+    -- Valor que este botão representa (vai mudar conforme a pergunta)
+    btn.Valor = nil
+    
     btn.MouseButton1Click:Connect(function()
-        if answerRemote then
-            answerRemote:FireServer(btn.Text)
+        if answerRemote and btn.Valor then
+            print("🔘 Jogador clicou no botão " .. i .. " (Valor: " .. btn.Valor .. ")")
+            answerRemote:FireServer(btn.Valor)
         end
     end)
 end
 
--- ============ COISAS DO JOGO ============
+-- ============ ATUALIZAR PONTOS ============
 
--- Atualizar pontos e nível
 local function updateStats()
     local points = player:GetAttribute("Points") or 0
     local level = player:GetAttribute("Level") or 1
@@ -214,7 +239,8 @@ player:GetAttributeChangedSignal("Points"):Connect(updateStats)
 player:GetAttributeChangedSignal("Level"):Connect(updateStats)
 updateStats()
 
--- Receber pergunta do servidor
+-- ============ RECEBER PERGUNTA DO SERVIDOR ============
+
 if questionRemote then
     questionRemote.OnClientEvent:Connect(function(data)
         currentQuestion = data.text
@@ -222,7 +248,7 @@ if questionRemote then
         
         questionText.Text = data.text
         
-        -- Mostrar tipo da questão
+        -- Nomes dos assuntos
         local typeNames = {
             soma = "➕ Soma",
             subtracao = "➖ Subtração",
@@ -245,114 +271,259 @@ if questionRemote then
         local typeName = typeNames[data.type] or "📚 Matemática"
         typeLabel.Text = "Assunto: " .. typeName
         
-        -- Distribuir opções nos botões
+        -- Distribuir os VALORES nos botões (1, 2, 3, 4)
         for i = 1, 4 do
             if currentOptions[i] then
+                botoes[i].Valor = currentOptions[i]
+                -- Opcional: mostrar o valor no botão
                 botoes[i].Text = tostring(currentOptions[i])
             else
+                botoes[i].Valor = nil
                 botoes[i].Text = "?"
             end
+        end
+        
+        print("📋 Nova pergunta recebida: " .. data.text)
+        print("📋 Opções: " .. table.concat(currentOptions, ", "))
+        
+        -- Se Auto Answer estiver ativo, responde automaticamente
+        if autoAnswerActive then
+            task.spawn(function()
+                ResponderAutomaticamente()
+            end)
         end
     end)
 end
 
--- ============ AUTO ANSWER ============
+-- ============ FUNÇÃO PARA RESPONDER AUTOMATICAMENTE ============
 
 local function solveMathQuestion(question)
-    -- Potenciação
-    local base, exp = question:match("(%d+)%(%%?(%d+)")
-    if base and exp then
-        return tonumber(base) ^ tonumber(exp)
-    end
+    -- Limpar a pergunta
+    local q = question:gsub("%s", "")
     
-    -- Formato 2³
-    base, exp = question:match("(%d+)([³⁴⁵⁶⁷⁸⁹])")
+    print("🔍 Calculando: " .. q)
+    
+    -- ===== POTENCIAÇÃO (2³, 5²) =====
+    -- Formato: 2³
+    local base, exp = q:match("(%d+)([³⁴⁵⁶⁷⁸⁹])")
     if base and exp then
         local expTable = {["³"]=3, ["⁴"]=4, ["⁵"]=5, ["⁶"]=6, ["⁷"]=7, ["⁸"]=8, ["⁹"]=9}
-        return tonumber(base) ^ expTable[exp]
+        local resultado = tonumber(base) ^ expTable[exp]
+        print("🔢 Potenciação: " .. base .. "^" .. expTable[exp] .. " = " .. resultado)
+        return resultado
     end
     
-    -- Raiz quadrada
-    local num = question:match("√(%d+)")
+    -- Formato: 2^3
+    base, exp = q:match("(%d+)[%^](%d+)")
+    if base and exp then
+        local resultado = tonumber(base) ^ tonumber(exp)
+        print("🔢 Potenciação: " .. base .. "^" .. exp .. " = " .. resultado)
+        return resultado
+    end
+    
+    -- ===== RAIZ QUADRADA =====
+    local num = q:match("√(%d+)")
     if num then
-        return math.sqrt(tonumber(num))
+        local resultado = math.sqrt(tonumber(num))
+        print("🔢 Raiz: √" .. num .. " = " .. resultado)
+        return resultado
     end
     
-    -- Logaritmos
-    local logVal = question:match("log (%d+)")
-    if logVal then
-        return math.log10(tonumber(logVal))
+    -- ===== MULTIPLICAÇÃO =====
+    local a, b = q:match("(%d+)x(%d+)")
+    if a and b then
+        local resultado = tonumber(a) * tonumber(b)
+        print("🔢 Multiplicação: " .. a .. " x " .. b .. " = " .. resultado)
+        return resultado
     end
     
-    local logVal2 = question:match("log₂ (%d+)")
-    if logVal2 then
-        return math.log(tonumber(logVal2)) / math.log(2)
+    a, b = q:match("(%d+)%*(%d+)")
+    if a and b then
+        local resultado = tonumber(a) * tonumber(b)
+        print("🔢 Multiplicação: " .. a .. " * " .. b .. " = " .. resultado)
+        return resultado
     end
     
-    -- Trigonometria
-    local trigo = {
-        ["sen 0°"] = 0, ["sen 30°"] = 0.5, ["sen 45°"] = 0.707, ["sen 60°"] = 0.866, ["sen 90°"] = 1,
-        ["sen 180°"] = 0, ["cos 0°"] = 1, ["cos 60°"] = 0.5, ["cos 90°"] = 0, ["cos 180°"] = -1,
-        ["tg 0°"] = 0, ["tg 45°"] = 1, ["tg 30°"] = 0.577,
-    }
-    if trigo[question:lower()] then
-        return trigo[question:lower()]
+    -- ===== SOMA =====
+    a, b = q:match("(%d+)%+(%d+)")
+    if a and b then
+        local resultado = tonumber(a) + tonumber(b)
+        print("🔢 Soma: " .. a .. " + " .. b .. " = " .. resultado)
+        return resultado
     end
     
-    -- Multiplicação
-    local a, b = question:match("(%d+) x (%d+)")
-    if a and b then return tonumber(a) * tonumber(b) end
+    -- ===== SUBTRAÇÃO =====
+    a, b = q:match("(%d+)%-(%d+)")
+    if a and b then
+        local resultado = tonumber(a) - tonumber(b)
+        print("🔢 Subtração: " .. a .. " - " .. b .. " = " .. resultado)
+        return resultado
+    end
     
-    -- Soma
-    a, b = question:match("(%d+) %+ (%d+)")
-    if a and b then return tonumber(a) + tonumber(b) end
+    -- ===== DIVISÃO =====
+    a, b = q:match("(%d+)/(%d+)")
+    if a and b then
+        local resultado = tonumber(a) / tonumber(b)
+        print("🔢 Divisão: " .. a .. " / " .. b .. " = " .. resultado)
+        return resultado
+    end
     
-    -- Subtração
-    a, b = question:match("(%d+) %- (%d+)")
-    if a and b then return tonumber(a) - tonumber(b) end
-    
-    -- Divisão
-    a, b = question:match("(%d+) / (%d+)")
-    if a and b then return tonumber(a) / tonumber(b) end
-    
-    -- Porcentagem
-    local pct, val = question:match("(%d+)%% de (%d+)")
-    if pct and val then return (tonumber(pct) / 100) * tonumber(val) end
-    
-    -- Média
-    if question:match("Média de") then
-        local numbers = {}
-        for num in question:gmatch("%d+") do
-            table.insert(numbers, tonumber(num))
+    -- ===== ÂNGULOS =====
+    if q:find("Ângulo reto") or q:find("angulo reto") then
+        print("🔢 Ângulo reto = 90")
+        return 90
+    end
+    if q:find("Ângulo raso") or q:find("angulo raso") then
+        print("🔢 Ângulo raso = 180")
+        return 180
+    end
+    if q:find("Ângulo completo") or q:find("angulo completo") then
+        print("🔢 Ângulo completo = 360")
+        return 360
+    end
+    if q:find("Complemento") then
+        local ang = q:match("(%d+)")
+        if ang then
+            local resultado = 90 - tonumber(ang)
+            print("🔢 Complemento de " .. ang .. " = " .. resultado)
+            return resultado
         end
-        local sum = 0
-        for _, n in ipairs(numbers) do sum = sum + n end
-        return sum / #numbers
+    end
+    if q:find("Suplemento") then
+        local ang = q:match("(%d+)")
+        if ang then
+            local resultado = 180 - tonumber(ang)
+            print("🔢 Suplemento de " .. ang .. " = " .. resultado)
+            return resultado
+        end
     end
     
+    -- ===== TRIGONOMETRIA =====
+    local trigo = {
+        ["sen0"] = 0, ["sen30"] = 0.5, ["sen45"] = 0.707, ["sen60"] = 0.866, ["sen90"] = 1,
+        ["cos0"] = 1, ["cos60"] = 0.5, ["cos90"] = 0, ["cos180"] = -1,
+        ["tg0"] = 0, ["tg45"] = 1
+    }
+    
+    for k, v in pairs(trigo) do
+        if q:lower():find(k) then
+            print("🔢 Trigonometria: " .. k .. " = " .. v)
+            return v
+        end
+    end
+    
+    -- ===== PORCENTAGEM =====
+    local pct, val = q:match("(%d+)%% de (%d+)")
+    if pct and val then
+        local resultado = (tonumber(pct) / 100) * tonumber(val)
+        print("🔢 Porcentagem: " .. pct .. "% de " .. val .. " = " .. resultado)
+        return resultado
+    end
+    
+    -- ===== FRAÇÕES =====
+    if q:find("1/2") then return 0.5 end
+    if q:find("1/4") then return 0.25 end
+    if q:find("3/4") then return 0.75 end
+    
+    -- ===== LOGARITMOS =====
+    if q:find("log 1000") then return 3 end
+    if q:find("log 100") then return 2 end
+    if q:find("log 10") then return 1 end
+    if q:find("log 1") then return 0 end
+    
+    print("⚠️ Não foi possível calcular: " .. q)
     return nil
 end
 
-local function startAutoAnswer()
-    while autoAnswerActive do
-        if currentQuestion then
-            local answer = solveMathQuestion(currentQuestion)
-            if answer then
-                -- Arredondar para 2 casas decimais
-                answer = math.floor(answer * 100 + 0.5) / 100
-                
-                -- Procurar o botão com a resposta
-                for _, btn in ipairs(botoes) do
-                    local btnValue = tonumber(btn.Text)
-                    if btnValue and math.abs(btnValue - answer) < 0.01 then
-                        btn:Fire()
-                        break
-                    end
+-- Função que responde automaticamente
+local function ResponderAutomaticamente()
+    if not autoAnswerActive then return end
+    if not currentQuestion then 
+        autoAnswerDebug.Text = "⚙️ Auto Answer: Sem pergunta ativa"
+        return 
+    end
+    
+    autoAnswerDebug.Text = "⚙️ Auto Answer: Calculando..."
+    autoAnswerDebug.TextColor3 = Color3.fromRGB(255, 255, 100)
+    
+    -- Calcular a resposta
+    local respostaCorreta = solveMathQuestion(currentQuestion)
+    
+    if respostaCorreta then
+        -- Arredondar para 2 casas decimais
+        respostaCorreta = math.floor(respostaCorreta * 100 + 0.5) / 100
+        
+        autoAnswerDebug.Text = "⚙️ Auto Answer: Resposta = " .. respostaCorreta
+        print("✅ Resposta calculada: " .. respostaCorreta)
+        
+        -- Procurar qual botão tem este valor
+        local botaoEncontrado = nil
+        local indiceBotao = nil
+        
+        for i, btn in ipairs(botoes) do
+            if btn.Valor then
+                local valorBtn = tonumber(btn.Valor)
+                if valorBtn and math.abs(valorBtn - respostaCorreta) < 0.01 then
+                    botaoEncontrado = btn
+                    indiceBotao = i
+                    break
                 end
             end
         end
-        task.wait(0.3)
+        
+        if botaoEncontrado then
+            autoAnswerDebug.Text = "⚙️ Auto Answer: Clicando no botão " .. indiceBotao .. " (" .. respostaCorreta .. ")"
+            autoAnswerDebug.TextColor3 = Color3.fromRGB(100, 255, 100)
+            
+            -- Aguardar um pouco para parecer mais natural
+            task.wait(0.3)
+            
+            -- Clicar no botão
+            botaoEncontrado:Fire()
+            
+            print("🎯 Auto Answer clicou no botão " .. indiceBotao .. " com valor " .. respostaCorreta)
+            
+            -- Resetar debug após 2 segundos
+            task.wait(2)
+            if autoAnswerActive then
+                autoAnswerDebug.Text = "⚙️ Auto Answer: Aguardando próxima pergunta"
+                autoAnswerDebug.TextColor3 = Color3.fromRGB(200, 200, 200)
+            end
+        else
+            autoAnswerDebug.Text = "⚠️ Auto Answer: Resposta " .. respostaCorreta .. " não encontrada nos botões!"
+            autoAnswerDebug.TextColor3 = Color3.fromRGB(255, 100, 100)
+            print("❌ Resposta " .. respostaCorreta .. " não está nas opções!")
+            print("Opções disponíveis:")
+            for i, btn in ipairs(botoes) do
+                print("  Botão " .. i .. ": " .. tostring(btn.Valor))
+            end
+        end
+    else
+        autoAnswerDebug.Text = "⚠️ Auto Answer: Não consegui calcular a pergunta!"
+        autoAnswerDebug.TextColor3 = Color3.fromRGB(255, 100, 100)
+        print("❌ Falha ao calcular: " .. currentQuestion)
     end
+end
+
+-- ============ AUTO ANSWER (LOOP PRINCIPAL) ============
+
+local autoAnswerLoop = nil
+
+local function startAutoAnswer()
+    if autoAnswerLoop then
+        task.cancel(autoAnswerLoop)
+    end
+    
+    autoAnswerLoop = task.spawn(function()
+        while autoAnswerActive do
+            if currentQuestion then
+                ResponderAutomaticamente()
+            else
+                autoAnswerDebug.Text = "⚙️ Auto Answer: Aguardando pergunta..."
+            end
+            task.wait(0.5) -- Verifica a cada 0.5 segundos
+        end
+    end)
 end
 
 autoAnswerBtn.MouseButton1Click:Connect(function()
@@ -361,34 +532,55 @@ autoAnswerBtn.MouseButton1Click:Connect(function()
     autoAnswerStatus.TextColor3 = autoAnswerActive and Color3.fromRGB(100, 255, 100) or Color3.fromRGB(255, 100, 100)
     
     if autoAnswerActive then
-        task.spawn(startAutoAnswer)
+        autoAnswerDebug.Text = "⚙️ Auto Answer: ATIVADO - Aguardando pergunta"
+        autoAnswerDebug.TextColor3 = Color3.fromRGB(100, 255, 100)
+        startAutoAnswer()
+        print("🤖 Auto Answer ATIVADO!")
+    else
+        autoAnswerDebug.Text = "⚙️ Auto Answer: DESATIVADO"
+        autoAnswerDebug.TextColor3 = Color3.fromRGB(150, 150, 150)
+        print("🤖 Auto Answer DESATIVADO!")
     end
 end)
 
 -- ============ ANTI-AFK ============
 
+local antiAfkLoop = nil
+
 local function startAntiAFK()
-    local UIS = game:GetService("UserInputService")
-    local runService = game:GetService("RunService")
-    
-    while antiAfkActive do
-        -- Simular movimento do mouse
-        local currentPos = UIS:GetMouseLocation()
-        UIS:SetMouseDelta(Vector2.new(2, 0))
-        task.wait(0.1)
-        UIS:SetMouseDelta(Vector2.new(-2, 0))
-        
-        -- Pequeno movimento da câmera
-        local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-        if hrp then
-            local rot = hrp.Orientation
-            hrp.CFrame = hrp.CFrame * CFrame.Angles(0, math.rad(1), 0)
-            task.wait(0.1)
-            hrp.CFrame = hrp.CFrame * CFrame.Angles(0, math.rad(-1), 0)
-        end
-        
-        task.wait(45) -- Espera 45 segundos
+    if antiAfkLoop then
+        task.cancel(antiAfkLoop)
     end
+    
+    antiAfkLoop = task.spawn(function()
+        local UIS = game:GetService("UserInputService")
+        local contador = 0
+        
+        while antiAfkActive do
+            contador = contador + 1
+            
+            -- Simular movimento do mouse a cada 30 segundos
+            if contador % 30 == 0 then
+                local currentPos = UIS:GetMouseLocation()
+                UIS:SetMouseDelta(Vector2.new(1, 0))
+                task.wait(0.05)
+                UIS:SetMouseDelta(Vector2.new(-1, 0))
+                print("🔄 Anti-AFK: Movimento simulado")
+            end
+            
+            -- Simular tecla a cada 45 segundos
+            if contador % 45 == 0 then
+                local VirtualUser = game:GetService("VirtualUser")
+                if VirtualUser then
+                    VirtualUser:CaptureController()
+                    VirtualUser:ClickButton1(Vector2.new(0, 0))
+                end
+                print("🔄 Anti-AFK: Clique simulado")
+            end
+            
+            task.wait(1)
+        end
+    end)
 end
 
 antiAfkBtn.MouseButton1Click:Connect(function()
@@ -397,42 +589,17 @@ antiAfkBtn.MouseButton1Click:Connect(function()
     antiAfkStatus.TextColor3 = antiAfkActive and Color3.fromRGB(100, 255, 100) or Color3.fromRGB(255, 100, 100)
     
     if antiAfkActive then
-        task.spawn(startAntiAFK)
-    end
-end)
-
--- Arrastar menu
-local dragging = false
-local dragInput
-local dragStart
-local startPos
-
-mainFrame.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 then
-        dragging = true
-        dragStart = input.Position
-        startPos = mainFrame.Position
-        
-        input.Changed:Connect(function()
-            if input.UserInputState == Enum.UserInputState.End then
-                dragging = false
-            end
-        end)
-    end
-end)
-
-mainFrame.InputChanged:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseMovement then
-        dragInput = input
-    end
-end)
-
-game:GetService("UserInputService").InputChanged:Connect(function(input)
-    if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
-        local delta = input.Position - dragStart
-        mainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        startAntiAFK()
+        print("💤 Anti-AFK ATIVADO!")
+    else
+        if antiAfkLoop then
+            task.cancel(antiAfkLoop)
+        end
+        print("💤 Anti-AFK DESATIVADO!")
     end
 end)
 
 print("✅ Sistema de Matemática Carregado!")
-print("📚 Assuntos disponíveis: Soma, Subtração, Multiplicação, Divisão, Potenciação, Raiz, Ângulos, Frações, Equações, Geometria, Logaritmos, Trigonometria, Média, Porcentagem, Números Primos, Sistema Métrico")
+print("📚 Assuntos: Soma, Subtração, Multiplicação, Divisão, Potenciação, Raiz, Ângulos, Frações, Porcentagem, Logaritmos, Trigonometria")
+print("🤖 Auto Answer: Clique no botão para ativar")
+print("💤 Anti-AFK: Clique no botão para ativar")
